@@ -64,10 +64,38 @@ export function buildCandidateProfile(
 
   // Only keep resume-detected titles that look managerial / ops (facts)
   const resumeTitles = extracted.titles.filter((t) =>
-    /manager|operations|support|service|מוקד|תפעול|שירות|תמיכה|lead|head|director/i.test(
+    /manager|operations|support|service|מוקד|תפעול|שירות|תמיכה|lead|head|director|call center/i.test(
       t,
     ),
   );
+
+  const lower = resumeText.toLowerCase();
+  const employers = DOMAIN_EXPERIENCE.filter(
+    (d) => d.length >= 3 && lower.includes(d.toLowerCase()),
+  );
+
+  const managementSignals: string[] = [];
+  if (
+    extracted.yearsExperience != null &&
+    extracted.yearsExperience >= 10
+  ) {
+    managementSignals.push(`${extracted.yearsExperience}+ years service/operations`);
+  }
+  if (/approximatel?y\s*20|~\s*20|כ[- ]?20|20\s*(?:employees|agents|עובד|נציג)/i.test(resumeText)) {
+    managementSignals.push("managed ~20 employees");
+  }
+  if (/people\s*management|team\s*management|ניהול\s*עובד|ניהול\s*צוות/i.test(resumeText)) {
+    managementSignals.push("people management");
+  }
+  if (/ai\s*implementation|business\s*automation|workflow\s*automation|הטמעת\s*ai|אוטומציה/i.test(resumeText)) {
+    managementSignals.push("AI implementation / automation");
+  }
+  if (/call\s*center|מוקד|digital\s*call\s*center/i.test(resumeText)) {
+    managementSignals.push("call center management");
+  }
+  if (/customer\s*service|operations\s*management|מנהל\s*שירות|מנהל\s*תפעול/i.test(resumeText)) {
+    managementSignals.push("customer service / operations management");
+  }
 
   return {
     profileVersion: CAREER_PROFILE_VERSION,
@@ -108,6 +136,8 @@ export function buildCandidateProfile(
       seniority: extracted.seniority,
       yearsExperience: extracted.yearsExperience,
       familiesDetected: extracted.families,
+      employers,
+      managementSignals,
     },
   };
 }

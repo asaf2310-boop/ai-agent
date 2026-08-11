@@ -76,6 +76,10 @@ export type CareerProfile = {
     seniority: Seniority | null;
     yearsExperience: number | null;
     familiesDetected: RoleFamily[];
+    /** Employers / brands found in the CV text. */
+    employers: string[];
+    /** Short management signals detected in the CV. */
+    managementSignals: string[];
   };
 };
 
