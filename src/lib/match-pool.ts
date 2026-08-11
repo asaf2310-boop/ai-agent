@@ -34,10 +34,12 @@ export function getJobPostedAt(job?: Job | null): number {
   return Number.isFinite(t) ? t : 0;
 }
 
-/** Best CV match first; break ties by newest posting. */
+/** Best CV match first (prefer final_score after recruiter rerank). */
 export function sortMatchesByBestFit(matches: JobMatch[]): JobMatch[] {
   return [...matches].sort((a, b) => {
-    const byScore = (b.score ?? 0) - (a.score ?? 0);
+    const scoreA = a.final_score ?? a.score ?? 0;
+    const scoreB = b.final_score ?? b.score ?? 0;
+    const byScore = scoreB - scoreA;
     if (Math.abs(byScore) > 0.001) return byScore;
     return getJobPostedAt(b.jobs) - getJobPostedAt(a.jobs);
   });

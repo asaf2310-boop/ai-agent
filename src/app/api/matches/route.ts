@@ -14,7 +14,7 @@ import {
   isFamilyMismatchForResume,
   shouldExcludeJob,
 } from "@/lib/matching";
-import { matchResumeToJobs } from "@/lib/pipeline";
+import { matchResumeToJobs, POOL_FINAL_SCORE_MIN } from "@/lib/pipeline";
 import { extractResumeSignals } from "@/lib/resume-extract";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { JobMatch, Resume } from "@/lib/types";
@@ -177,6 +177,10 @@ export async function GET(request: Request) {
         if (job && signals && isFamilyMismatchForResume(job, signals)) {
           return false;
         }
+        // After recruiter rerank: hide weak final scores by default
+        const displayScore =
+          typeof m.final_score === "number" ? m.final_score : m.score;
+        if (displayScore < POOL_FINAL_SCORE_MIN) return false;
         return true;
       }),
     );
@@ -201,6 +205,9 @@ export async function GET(request: Request) {
             }
             if (!hasActiveJobLink(job)) return false;
             if (job && shouldExcludeJob(job)) return false;
+            const displayScore =
+              typeof m.final_score === "number" ? m.final_score : m.score;
+            if (displayScore < POOL_FINAL_SCORE_MIN) return false;
             return true;
           }),
         );

@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:matching": "npx tsx src/lib/matching.career.test.ts"
+    "test:matching": "npx tsx src/lib/matching.career.test.ts",
+    "test:rerank": "npx tsx src/lib/recruiter-rank.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

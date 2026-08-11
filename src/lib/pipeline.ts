@@ -39,8 +39,14 @@ import {
   shouldExcludeJob,
 } from "@/lib/matching";
 import { asPlainText, tailorResumeForJob } from "@/lib/openai";
+import { buildCandidateProfile } from "@/lib/career-profile";
+import {
+  POOL_FINAL_SCORE_MIN,
+  rerankTopMatches,
+  type RankedMatchRow,
+} from "@/lib/recruiter-rank";
 import { extractResumeSignals } from "@/lib/resume-extract";
-import type { Job, JobMatch, Resume } from "@/lib/types";
+import type { Application, Job, JobMatch, Resume } from "@/lib/types";
 import {
   canAutoApplyJob,
   canAutoSendJob,
@@ -465,6 +471,7 @@ export async function matchResumeToJobs(
   const resumeText =
     resume.extracted_text || (resume.skills || []).join(" ") || resume.filename;
   const signals = extractResumeSignals(resumeText, resume.skills || []);
+  const careerProfile = buildCandidateProfile(resume, signals);
   const ownerId = userId || resume.user_id;
   const rejections = await loadRejectionProfile(supabase, ownerId);
 
@@ -477,18 +484,25 @@ export async function matchResumeToJobs(
       hasActiveJobLink(job),
   );
 
-  const matchRows = [];
+  const lexicalRows: Array<{
+    resume_id: string;
+    job_id: string;
+    score: number;
+    reasons: string[];
+    user_id?: string;
+    job: Job;
+  }> = [];
+
   for (const job of israelJobs) {
-    // No developers / project managers / generic Product Manager
-    if (shouldExcludeJob(job)) continue;
-    // Keep pool aligned with CV role families (title-strong families)
-    if (isFamilyMismatchForResume(job, signals)) continue;
+    if (shouldExcludeJob(job, careerProfile)) continue;
+    if (isFamilyMismatchForResume(job, signals, careerProfile)) continue;
 
     const base = scoreMatch(
       resumeText,
       resume.skills || [],
       job,
       signals,
+      careerProfile,
     );
     if (base.reject) continue;
     const { score, reasons, reject } = applyRejectionPreference(
@@ -498,25 +512,134 @@ export async function matchResumeToJobs(
       rejections,
     );
     if (reject || score < minScore) continue;
-    matchRows.push({
+    lexicalRows.push({
       resume_id: resume.id,
       job_id: job.id,
       score,
       reasons,
       ...(ownerId ? { user_id: ownerId } : {}),
+      job,
     });
   }
 
-  if (!matchRows.length) return [];
+  if (!lexicalRows.length) return [];
 
-  const { data, error: upsertError } = await supabase
+  // Cache lookup for top candidates
+  const existingByJobId = new Map<
+    string,
+    {
+      recruiter_score?: number | null;
+      recruiter_reason?: string | null;
+      final_score?: number | null;
+      recruiter_cache_key?: string | null;
+    }
+  >();
+  try {
+    let cacheQ = supabase
+      .from("job_matches")
+      .select(
+        "job_id, recruiter_score, recruiter_reason, final_score, recruiter_cache_key",
+      )
+      .eq("resume_id", resume.id)
+      .limit(200);
+    if (ownerId) cacheQ = cacheQ.eq("user_id", ownerId);
+    const { data: cached } = await cacheQ;
+    for (const row of cached || []) {
+      existingByJobId.set(row.job_id, row);
+    }
+  } catch {
+    // columns may not exist yet — continue without cache
+  }
+
+  let ranked: RankedMatchRow[] = [];
+  try {
+    const result = await rerankTopMatches({
+      profile: careerProfile,
+      rows: lexicalRows,
+      existingByJobId,
+    });
+    ranked = result.rows;
+    if (result.llmCalls) {
+      console.info(`recruiter rerank llmCalls=${result.llmCalls}`);
+    }
+  } catch (err) {
+    console.warn("recruiter rerank failed, using lexical scores:", err);
+    ranked = lexicalRows.map((r) => ({
+      resume_id: r.resume_id,
+      job_id: r.job_id,
+      score: r.score,
+      reasons: r.reasons,
+      ...(r.user_id ? { user_id: r.user_id } : {}),
+      recruiter_score: null,
+      recruiter_reason: null,
+      final_score: r.score,
+      recruiter_cache_key: null,
+    }));
+  }
+
+  const matchRows = ranked.map(
+    ({
+      resume_id,
+      job_id,
+      score,
+      reasons,
+      user_id,
+      recruiter_score,
+      recruiter_reason,
+      final_score,
+      recruiter_cache_key,
+    }) => ({
+      resume_id,
+      job_id,
+      score,
+      reasons,
+      ...(user_id ? { user_id } : {}),
+      recruiter_score,
+      recruiter_reason,
+      final_score,
+      recruiter_cache_key,
+    }),
+  );
+
+  let { data, error: upsertError } = await supabase
     .from("job_matches")
     .upsert(matchRows, { onConflict: "resume_id,job_id" })
     .select("*, jobs(*)");
 
+  // Migration 007 not applied yet — retry without recruiter columns
+  if (
+    upsertError &&
+    /recruiter_score|recruiter_reason|final_score|recruiter_cache_key/i.test(
+      upsertError.message,
+    )
+  ) {
+    const stripped = matchRows.map(
+      ({
+        recruiter_score: _rs,
+        recruiter_reason: _rr,
+        final_score: _fs,
+        recruiter_cache_key: _ck,
+        ...rest
+      }) => rest,
+    );
+    ({ data, error: upsertError } = await supabase
+      .from("job_matches")
+      .upsert(stripped, { onConflict: "resume_id,job_id" })
+      .select("*, jobs(*)"));
+  }
+
   if (upsertError) throw new Error(upsertError.message);
-  return (data || []) as JobMatch[];
+
+  const matches = (data || []) as JobMatch[];
+  // Prefer final_score for ordering when present
+  return matches.sort(
+    (a, b) =>
+      (b.final_score ?? b.score ?? 0) - (a.final_score ?? a.score ?? 0),
+  );
 }
+
+/** Pool display threshold after recruiter rerank. */
+export { POOL_FINAL_SCORE_MIN };
 
 /**
  * Match jobs that the cron / home button can actually auto-send

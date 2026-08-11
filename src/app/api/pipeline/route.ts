@@ -17,6 +17,7 @@ import {
   ensureSampleJobs,
   matchResumeForAutoApply,
   matchResumeToJobs,
+  POOL_FINAL_SCORE_MIN,
   processApplicationsForResume,
   syncCompanyCareerJobs,
   syncIsraeliBoards,
@@ -247,12 +248,14 @@ export async function POST(request: Request) {
 
     // Pool = matched jobs with a real link, until sent / opened / dismissed
     const poolMatches = sortMatchesByBestFit(
-      matches.filter(
-        (m) =>
-          !clearedJobIds.has(m.job_id) &&
-          hasActiveJobLink(m.jobs) &&
-          !(m.jobs && shouldExcludeJob(m.jobs)),
-      ),
+      matches.filter((m) => {
+        if (clearedJobIds.has(m.job_id)) return false;
+        if (!hasActiveJobLink(m.jobs)) return false;
+        if (m.jobs && shouldExcludeJob(m.jobs)) return false;
+        const displayScore =
+          typeof m.final_score === "number" ? m.final_score : m.score;
+        return displayScore >= POOL_FINAL_SCORE_MIN;
+      }),
     ).slice(0, Math.max(POOL_LIMIT, 200));
 
     const historyApps = appRows.filter((a) => isHistoryEntry(a));

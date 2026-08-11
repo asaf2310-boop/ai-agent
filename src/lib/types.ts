@@ -34,6 +34,10 @@ export type JobMatch = {
   reasons: string[];
   created_at: string;
   jobs?: Job;
+  recruiter_score?: number | null;
+  recruiter_reason?: string | null;
+  final_score?: number | null;
+  recruiter_cache_key?: string | null;
 };
 
 export type Application = {
