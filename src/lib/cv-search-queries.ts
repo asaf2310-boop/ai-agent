@@ -1,260 +1,218 @@
 /**
- * Build Hebrew/English job-board search queries from an uploaded CV profile.
- * Keeps board scrapes aligned with the resume instead of a fixed AI/finance list.
+ * Board / LinkedIn query expansion from career profile (service + ops first).
+ * Product / AI-PM bias removed — product queries are tier-4 only and omitted by default.
  */
 
-import type { ResumeSignals, RoleFamily } from "@/lib/resume-extract";
+import {
+  buildCandidateProfile,
+  type CareerProfile,
+} from "@/lib/career-profile";
+import type { ResumeSignals } from "@/lib/resume-extract";
 
-const FAMILY_QUERIES: Record<RoleFamily, string[]> = {
-  product: [
-    "מנהל מוצר AI",
-    "מנהלת מוצר AI",
-    "AI product manager",
-    "AI product owner",
-    "product manager AI",
-    "LLM product",
-    "מנהל מוצר",
-    "product manager",
-    "product owner",
-  ],
-  data_ai: [
-    "בינה מלאכותית",
-    "data scientist",
-    "data analyst",
-    "machine learning",
-    "LLM product",
-  ],
-  finance: [
-    "פיננסים",
-    "חשב",
-    "FP&A",
-    "financial analyst",
-    "כלכלן",
-    "controller",
-  ],
-  sales: ["הצלחת לקוחות", "customer success", "מכירות", "BDR", "CSM"],
-  marketing: ["שיווק דיגיטלי", "product marketing", "growth manager"],
-  management: ["מנהל תפעול", "operations manager", "team lead"],
-  engineering: ["אנליסט מערכות", "solution architect", "technical product"],
-  design: ["product designer", "UX designer", "מעצב מוצר"],
-  hr: ["משאבי אנוש", "talent acquisition"],
-  other: [],
-};
-
-/** AI-leaning Product Manager — prefer these over bare PM / data-scientist queries. */
-const AI_PRODUCT_QUERIES = [
-  "מנהל מוצר AI",
-  "מנהלת מוצר AI",
-  "AI product manager",
-  "AI product owner",
-  "product manager AI",
-  "LLM product",
-  "מנהל מוצר Gen AI",
-  "Gen AI product",
-  "product owner AI",
+/** Tier 1 — service / support / CX / call center */
+export const SERVICE_OPERATIONS_QUERIES = [
+  "Customer Operations Manager",
+  "Service Operations Manager",
+  "Service Delivery Manager",
+  "מנהל מערך שירות",
+  "מנהל שירות ותפעול",
 ];
 
-/** Default IL board queries when no CV signals are available. */
+export const SUPPORT_QUERIES = [
+  "Support Operations Manager",
+  "Customer Support Manager",
+  "Customer Service Manager",
+  "Head of Support",
+  "Head of Customer Support",
+  "Head of Customer Service",
+  "Technical Support Manager",
+  "מנהל תמיכה",
+  "מנהל תמיכה טכנית",
+  "מנהל שירות לקוחות",
+  "מנהל שירות",
+];
+
+export const CX_QUERIES = [
+  "Customer Experience Manager",
+  "CX Manager",
+  "מנהל חווית לקוח",
+];
+
+export const CALL_CENTER_QUERIES = [
+  "Call Center Manager",
+  "Contact Center Manager",
+  "Digital Call Center Manager",
+  "מנהל מוקד",
+  "מנהל מוקד שירות",
+];
+
+export const GENERAL_OPERATIONS_QUERIES = [
+  "Operations Manager",
+  "Digital Operations Manager",
+  "Business Operations Manager",
+  "Operational Excellence Manager",
+  "Process Improvement Manager",
+  "מנהל תפעול",
+  "מנהל אופרציה",
+  "מנהל פעילות",
+  "מנהל מערך דיגיטלי",
+];
+
+/** Tier 2 — AI ops / automation (separate queries, NOT "AI AND Operations") */
+export const AI_OPERATIONS_QUERIES = [
+  "AI Operations Manager",
+  "AI Solutions Consultant",
+  "Innovation Manager",
+  "Digital Transformation Manager",
+  "מנהל חדשנות",
+  "מנהל טרנספורמציה דיגיטלית",
+];
+
+export const AI_IMPLEMENTATION_QUERIES = [
+  "AI Implementation Manager",
+  "Automation Manager",
+  "Implementation Manager",
+  "מנהל הטמעת AI",
+  "מנהל פרויקטי AI",
+  "מנהל אוטומציה",
+];
+
 export const DEFAULT_IL_BOARD_QUERIES = [
-  "מנהל מוצר AI",
-  "AI product manager",
-  "מנהל מוצר Gen AI",
-  "LLM product",
-  "product owner AI",
-  "data analyst מוצר",
-  "הצלחת לקוחות",
-  "שיווק דיגיטלי",
+  ...SERVICE_OPERATIONS_QUERIES.slice(0, 3),
+  ...SUPPORT_QUERIES.slice(0, 4),
+  ...CX_QUERIES.slice(0, 2),
+  ...CALL_CENTER_QUERIES.slice(0, 3),
+  ...GENERAL_OPERATIONS_QUERIES.slice(0, 3),
+  ...AI_OPERATIONS_QUERIES.slice(0, 3),
+  ...AI_IMPLEMENTATION_QUERIES.slice(0, 3),
 ];
 
+/** @deprecated product-centric helper removed — kept for import safety */
 export function resumeIsAiLeaning(signals: ResumeSignals): boolean {
   const blob = [
     ...signals.titles,
     ...signals.skills,
     ...signals.domains,
   ].join(" ");
-  return /ai|llm|בינה|gen(?:erative)?\s*ai|machine learning|prompt/i.test(blob);
+  return /ai|llm|בינה|automation|chatbot|prompt/i.test(blob);
 }
 
 /**
- * Prefer title-inferred families over skill-tag noise so a Product CV
- * doesn't pull pure engineering / data-scientist searches.
+ * Families used for matching — prefer career profile primary+secondary,
+ * fall back to resume-detected service/ops families (never invent product as primary).
  */
-export function strongResumeFamilies(signals: ResumeSignals): RoleFamily[] {
-  const fromTitles = new Set<RoleFamily>();
-  for (const t of signals.titles) {
-    const lower = t.toLowerCase().trim();
-    if (/product/.test(lower)) fromTitles.add("product");
-    // Product analysts often fit data/analytics postings too
-    if (/product\s*analyst|אנליסט/.test(lower)) {
-      fromTitles.add("product");
-      fromTitles.add("data_ai");
-    }
-    // Soft title "ai / ml" from domain patterns — only count if product isn't primary
-    if (/^ai\s*\/?\s*ml$|^data$/.test(lower)) continue;
-    if (/\b(data scientist|data analyst|machine learning)\b/.test(lower)) {
-      fromTitles.add("data_ai");
-    }
-    if (/software|engineer/.test(lower) && !/product/.test(lower)) {
-      fromTitles.add("engineering");
-    }
-    if (/finance/.test(lower)) fromTitles.add("finance");
-    if (/project|operations/.test(lower)) fromTitles.add("management");
-    if (/sales|cs/.test(lower)) fromTitles.add("sales");
-    if (/marketing/.test(lower)) fromTitles.add("marketing");
-    if (/design/.test(lower)) fromTitles.add("design");
-    if (/hr/.test(lower)) fromTitles.add("hr");
+export function strongResumeFamilies(signals: ResumeSignals): ReturnType<
+  typeof buildCandidateProfile
+>["roleFamilies"]["primary"] {
+  const profile = buildCandidateProfile(null, signals);
+  const fromResume = signals.families.filter((f) =>
+    [...profile.roleFamilies.primary, ...profile.roleFamilies.secondary].includes(
+      f,
+    ),
+  );
+  if (fromResume.length) {
+    return [
+      ...new Set([...fromResume, ...profile.roleFamilies.primary]),
+    ] as typeof profile.roleFamilies.primary;
   }
-  if (fromTitles.size) {
-    // Product CV that mentions AI stays product-primary (optionally + data_ai only
-    // when there is a real data title, not soft "ai / ml")
-    return [...fromTitles];
-  }
-  // No title evidence — use explicit role families from the CV, never invent defaults
-  if (signals.families.length) {
-    // Drop engineering if it only came from skill noise and product/finance exist
-    const filtered = signals.families.filter((f) => {
-      if (f !== "engineering") return true;
-      return !signals.families.some((x) =>
-        ["product", "finance", "marketing", "sales"].includes(x),
-      );
-    });
-    return filtered.length ? filtered : signals.families;
-  }
-  return [];
+  return [...profile.roleFamilies.primary, ...profile.roleFamilies.secondary];
 }
 
+function pushUnique(out: string[], seen: Set<string>, q: string) {
+  const t = q.trim();
+  if (!t) return;
+  if (/^(ai|ml|a\.i\.)$/i.test(t)) return;
+  const key = t.toLowerCase();
+  if (seen.has(key)) return;
+  seen.add(key);
+  out.push(t);
+}
+
+/**
+ * Wide query expansion for IL boards — separate title queries, HE + EN.
+ * Does NOT require "AI AND Operations" in a single string.
+ */
 export function buildIlBoardSearchQueries(
   signals?: ResumeSignals | null,
-  limit = 12,
+  limit = 16,
+  profile?: CareerProfile | null,
 ): string[] {
-  if (!signals) return DEFAULT_IL_BOARD_QUERIES.slice(0, limit);
-
+  const career = profile || buildCandidateProfile(null, signals || null);
   const out: string[] = [];
   const seen = new Set<string>();
-  const push = (q: string) => {
-    const t = q.trim();
-    if (!t) return;
-    // Never push bare single-token "AI" / "ML" — too noisy on boards
-    if (/^(ai|ml|a\.i\.)$/i.test(t)) return;
-    const key = t.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(t);
-  };
 
-  const families = strongResumeFamilies(signals);
-  const aiLean = resumeIsAiLeaning(signals);
-  const productPrimary = families[0] === "product" || families.includes("product");
-
-  // Concrete CV titles first (best signal)
-  for (const title of signals.titles.slice(0, 6)) {
-    if (/^ai\s*\/?\s*ml$|^data$|^product$/i.test(title.trim())) continue;
-    push(title);
+  // Tier 1 first
+  for (const q of [
+    ...SERVICE_OPERATIONS_QUERIES,
+    ...SUPPORT_QUERIES,
+    ...CX_QUERIES,
+    ...CALL_CENTER_QUERIES,
+    ...GENERAL_OPERATIONS_QUERIES,
+  ]) {
+    pushUnique(out, seen, q);
   }
 
-  if (productPrimary && aiLean) {
-    for (const q of AI_PRODUCT_QUERIES) push(q);
-    // Optional adjacent roles — not bare data scientist
-    push("product analyst");
-    push("אנליסט מוצר");
-  } else {
-    for (const family of families) {
-      let queries = FAMILY_QUERIES[family] || [];
-      if (family === "product" && aiLean) {
-        queries = AI_PRODUCT_QUERIES;
-      }
-      if (family === "data_ai" && productPrimary) {
-        // Avoid flooding a Product CV with pure DS/ML eng searches
-        queries = ["data analyst", "product analyst", "אנליסט מוצר"];
-      }
-      for (const q of queries) push(q);
-    }
+  // Tier 2
+  for (const q of [...AI_OPERATIONS_QUERIES, ...AI_IMPLEMENTATION_QUERIES]) {
+    pushUnique(out, seen, q);
   }
 
-  // Concrete skills that look like role/domain keywords (not bare languages)
-  for (const skill of signals.skills) {
-    if (
-      /product manager|product owner|llm|machine learning|fp&a|roadmap|customer success|בינה מלאכותית|מנהל מוצר|פיננס|שיווק דיגיטלי|אנליסט מוצר/i.test(
-        skill,
-      )
-    ) {
-      push(skill);
-    }
+  // Resume fact titles that look ops-related
+  for (const t of career.resumeFacts.titles.slice(0, 4)) {
+    pushUnique(out, seen, t);
+  }
+
+  // Explicit target roles from profile (tiers 1–3 only — skip product tier 4)
+  for (const role of career.targetRoles) {
+    if (role.tier <= 3) pushUnique(out, seen, role.title);
   }
 
   if (!out.length) {
-    for (const q of DEFAULT_IL_BOARD_QUERIES) push(q);
+    for (const q of DEFAULT_IL_BOARD_QUERIES) pushUnique(out, seen, q);
   }
 
   return out.slice(0, limit);
 }
 
-/** LinkedIn boolean search strings derived from the same CV signals. */
+/** LinkedIn boolean / phrase searches — still separate OR groups, not AI∧Ops. */
 export function buildLinkedInSearchQueries(
   signals?: ResumeSignals | null,
-  limit = 5,
+  limit = 6,
+  profile?: CareerProfile | null,
 ): string[] {
-  const base = buildIlBoardSearchQueries(signals, 10);
-  if (!signals || !base.length) {
-    return [
-      "\"AI product manager\" OR \"מנהל מוצר AI\" OR \"LLM product\"",
-      "\"product manager\" AI OR LLM OR \"Gen AI\"",
-      "\"product owner\" AI OR \"בינה מלאכותית\"",
-    ].slice(0, limit);
-  }
-  const families = strongResumeFamilies(signals);
-  const aiLean = resumeIsAiLeaning(signals);
-  if (families.includes("product") && aiLean) {
-    return [
-      "\"AI product manager\" OR \"AI product owner\" OR \"מנהל מוצר AI\" OR \"LLM product\"",
-      "\"product manager\" AND (AI OR LLM OR \"Gen AI\" OR \"בינה מלאכותית\")",
-      "\"product owner\" AND (AI OR LLM OR \"machine learning\")",
-      "\"product analyst\" AI OR \"אנליסט מוצר\"",
-    ].slice(0, limit);
-  }
-  // Bundle top phrases into OR groups
-  const chunks: string[] = [];
-  for (let i = 0; i < base.length; i += 3) {
-    const group = base
-      .slice(i, i + 3)
-      .map((q) => (/\s/.test(q) ? `"${q}"` : q))
-      .join(" OR ");
-    if (group) chunks.push(group);
-  }
-  return chunks.slice(0, limit);
+  const career = profile || buildCandidateProfile(null, signals || null);
+  void career;
+  const queries = [
+    '"Customer Operations Manager" OR "Support Operations Manager" OR "Service Operations Manager"',
+    '"Head of Support" OR "Customer Support Manager" OR "Customer Service Manager"',
+    '"Customer Experience Manager" OR "CX Manager" OR "Service Delivery Manager"',
+    '"Call Center Manager" OR "Contact Center Manager" OR "מנהל מוקד"',
+    '"Operations Manager" OR "מנהל תפעול" OR "מנהל שירות"',
+    '"AI Operations Manager" OR "AI Implementation Manager" OR "Automation Manager"',
+    '"Digital Transformation Manager" OR "מנהל הטמעת AI" OR "מנהל אוטומציה"',
+  ];
+  return queries.slice(0, limit);
 }
 
-/** True when text looks relevant to the CV-driven query set. */
+/** Soft filter: job text should hit at least one query token loosely. */
 export function matchesSearchQueries(
-  haystack: string,
+  text: string,
   queries: string[],
 ): boolean {
-  const h = haystack.toLowerCase();
   if (!queries.length) return true;
+  const hay = text.toLowerCase();
   return queries.some((q) => {
-    const normalized = q.toLowerCase().replace(/"/g, "").trim();
-    if (!normalized) return false;
-    // Reject bare AI/ML as a sole matcher
-    if (/^(ai|ml|a\.i\.)$/i.test(normalized)) return false;
-    // Whole phrase first (e.g. "מנהל מוצר", "product manager")
-    if (h.includes(normalized)) return true;
-    // OR-clauses: any branch may match as a phrase
-    if (/\s+or\s+/i.test(normalized)) {
-      return normalized
-        .split(/\s+or\s+/i)
-        .map((p) => p.trim())
-        .filter((p) => p.length >= 3 && !/^(ai|ml)$/i.test(p))
-        .some((p) => h.includes(p));
-    }
-    // Multi-word query: require all meaningful tokens (AND)
-    const parts = normalized
-      .split(/[\s|/]+/)
-      .map((p) => p.trim())
-      .filter((p) => p.length >= 2 && !["the", "and", "for"].includes(p));
-    if (parts.length >= 2) {
-      return parts.every((p) => h.includes(p));
-    }
-    // Single token — only if reasonably specific (no bare AI)
-    return parts.length === 1 && parts[0].length >= 4 && h.includes(parts[0]);
+    const parts = q
+      .replace(/[""]/g, "")
+      .split(/\s+OR\s+/i)
+      .map((p) => p.trim().toLowerCase())
+      .filter(Boolean);
+    return parts.some((p) => {
+      const tokens = p.split(/\s+/).filter((t) => t.length > 2);
+      if (!tokens.length) return hay.includes(p);
+      // Require most tokens (allows partial Hebrew/English titles)
+      const hits = tokens.filter((t) => hay.includes(t.replace(/^"|"$/g, "")));
+      return hits.length >= Math.min(2, tokens.length);
+    });
   });
 }

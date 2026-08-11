@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-export type AppTab = "home" | "pool" | "history" | "cv";
+export type AppTab = "home" | "pool" | "freelance" | "history" | "cv";
 
 type Props = {
   email?: string | null;
@@ -11,6 +11,7 @@ type Props = {
   onChange: (tab: AppTab) => void;
   poolCount?: number;
   pendingCount?: number;
+  freelanceCount?: number;
 };
 
 const tabs: Array<{
@@ -39,6 +40,26 @@ const tabs: Array<{
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
         <path
           d="M4 7h16M4 12h16M4 17h10"
+          stroke="currentColor"
+          strokeWidth={active ? 2.2 : 1.7}
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+  {
+    id: "freelance",
+    label: "פרילנס",
+    icon: (active) => (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
+        <path
+          d="M5 16.5 12 4l7 12.5H5Z"
+          stroke="currentColor"
+          strokeWidth={active ? 2.2 : 1.7}
+          strokeLinejoin="round"
+        />
+        <path
+          d="M9.5 12.5h5"
           stroke="currentColor"
           strokeWidth={active ? 2.2 : 1.7}
           strokeLinecap="round"
@@ -132,6 +153,7 @@ export function AppBottomNav({
   onChange,
   poolCount = 0,
   pendingCount = 0,
+  freelanceCount = 0,
 }: Omit<Props, "email">) {
   return (
     <nav
@@ -139,15 +161,17 @@ export function AppBottomNav({
       style={{ paddingBottom: "var(--safe-bottom)" }}
       aria-label="ניווט ראשי"
     >
-      <ul className="mx-auto grid h-[var(--nav-h)] max-w-3xl grid-cols-4">
+      <ul className="mx-auto grid h-[var(--nav-h)] max-w-3xl grid-cols-5">
         {tabs.map((tab) => {
           const isActive = active === tab.id;
           const badge =
             tab.id === "pool"
               ? poolCount
-              : tab.id === "history"
-                ? pendingCount
-                : 0;
+              : tab.id === "freelance"
+                ? freelanceCount
+                : tab.id === "history"
+                  ? pendingCount
+                  : 0;
           return (
             <li key={tab.id} className="relative">
               <button

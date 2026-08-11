@@ -24,6 +24,9 @@ export type Job = {
   post_kind?: "job" | "freelance" | "social" | string;
   channel?: string | null;
   is_social?: boolean;
+  budget?: string | null;
+  contact_url?: string | null;
+  is_remote?: boolean;
 };
 
 export type JobMatch = {
@@ -34,6 +37,10 @@ export type JobMatch = {
   reasons: string[];
   created_at: string;
   jobs?: Job;
+  recruiter_score?: number | null;
+  recruiter_reason?: string | null;
+  final_score?: number | null;
+  recruiter_cache_key?: string | null;
 };
 
 export type Application = {

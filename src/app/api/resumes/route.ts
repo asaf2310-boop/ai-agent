@@ -186,9 +186,19 @@ export async function POST(request: Request) {
 
     const resume = data as Resume;
 
+    const { buildCandidateProfile, upsertCandidateProfile } = await import(
+      "@/lib/career-profile"
+    );
+    const careerProfile = buildCandidateProfile(resume, signals);
+    void upsertCandidateProfile(supabase, user.id, resume.id, careerProfile);
+
     await ensureSampleJobs(supabase);
-    const boardQueries = buildIlBoardSearchQueries(signals);
-    const linkedInQueries = buildLinkedInSearchQueries(signals);
+    const boardQueries = buildIlBoardSearchQueries(signals, 16, careerProfile);
+    const linkedInQueries = buildLinkedInSearchQueries(
+      signals,
+      6,
+      careerProfile,
+    );
     await withTimeout(syncLiveSocialJobs(supabase), 30_000, 0);
     await withTimeout(
       syncIsraeliBoards(supabase, {

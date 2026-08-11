@@ -95,14 +95,43 @@ const KNOWN_SKILLS = [
   "mixpanel",
   "hebrew",
   "english",
+  "zendesk",
+  "monday.com",
+  "kpi",
+  "sla",
+  "chatbots",
+  "ai chatbots",
+  "chatgpt",
+  "cursor",
+  "cursor ai",
+  "github",
+  "vercel",
+  "customer experience",
+  "customer operations",
+  "call center",
+  "service operations",
+  "support operations",
 ];
 
+/**
+ * Coarse role families for matching / queries.
+ * Primary cluster: service_ops, support, cx, call_center, ops_mgmt
+ * Secondary: ai_ops, automation, implementation, business_ops
+ */
 export type RoleFamily =
+  | "service_ops"
+  | "support"
+  | "cx"
+  | "call_center"
+  | "ops_mgmt"
+  | "ai_ops"
+  | "automation"
+  | "implementation"
+  | "business_ops"
   | "engineering"
   | "product"
   | "data_ai"
   | "finance"
-  | "management"
   | "sales"
   | "marketing"
   | "design"
@@ -122,48 +151,78 @@ export type ResumeSignals = {
 
 const ROLE_PATTERNS: Array<{ family: RoleFamily; re: RegExp; title?: string }> = [
   {
+    family: "call_center",
+    re: /call\s*center|contact\s*center|מוקד(?:\s*שירות)?|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוקד/i,
+    title: "call center manager",
+  },
+  {
+    family: "support",
+    re: /(?:customer\s*)?support\s*(?:operations\s*)?manager|head of support|head of customer support|customer\s*service\s*manager|technical\s*support\s*manager|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תמיכה|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*שירות(?:\s*לקוחות)?/i,
+    title: "support / service manager",
+  },
+  {
+    family: "cx",
+    re: /customer\s*experience|\bcx\s*manager\b|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*חווית?\s*לקוח/i,
+    title: "customer experience manager",
+  },
+  {
+    family: "service_ops",
+    re: /customer\s*operations|service\s*operations|service\s*delivery|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מערך\s*שירות|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*שירות\s*ותפעול/i,
+    title: "customer / service operations",
+  },
+  {
+    family: "ops_mgmt",
+    re: /(?:digital\s*)?operations\s*manager|operational\s*excellence|process\s*improvement\s*manager|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תפעול|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*אופרציה|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*פעילות|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מערך\s*דיגיטלי/i,
+    title: "operations manager",
+  },
+  {
+    family: "ai_ops",
+    re: /ai\s*operations|ai\s*implementation|digital\s*transformation|ai\s*solutions|innovation\s*manager|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*הטמעת\s*ai|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*פרויקטי\s*ai|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*חדשנות|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*טרנספורמציה/i,
+    title: "ai operations / transformation",
+  },
+  {
+    family: "automation",
+    re: /automation\s*manager|business\s*automation|workflow\s*automation|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*אוטומציה/i,
+    title: "automation manager",
+  },
+  {
+    family: "implementation",
+    re: /implementation\s*manager|customer\s*implementation|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*הטמעה/i,
+    title: "implementation manager",
+  },
+  {
+    family: "business_ops",
+    re: /business\s*operations|customer\s*success\s*operations|program\s*manager\s*[-–]?\s*operations/i,
+    title: "business operations",
+  },
+  {
     family: "product",
-    re: /product\s*manager|product\s*owner|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוצר|בעלי?\s*מוצר|\bpm\b|head of product|vp product/i,
+    re: /product\s*manager|product\s*owner|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוצר|בעלי?\s*מוצר|\bpm\b|head of product|vp product|product\s*analyst/i,
     title: "product manager",
   },
   {
-    family: "product",
-    re: /product\s*analyst|אנליסט(?:\s*\/\s*ית)?(?:ית)?\s*מוצר|product\s*operations|product\s*marketing/i,
-    title: "product analyst",
-  },
-  {
     family: "data_ai",
-    re: /machine\s*learning|ml\s*engineer|data\s*scientist|llm engineer|gen(?:erative)?\s*ai engineer|מדען(?:\s*\/\s*ית)?(?:ית)?\s*נתונים|nlp engineer|ai engineer|prompt engineer/i,
-    title: "ai / ml",
-  },
-  {
-    family: "data_ai",
-    re: /data\s*analyst|data\s*engineer|אנליסט(?:\s*\/\s*ית)?(?:ית)?\s*נתונים|bi analyst|analytics engineer/i,
-    title: "data analyst",
+    re: /machine\s*learning\s*engineer|data\s*scientist|ai\s*researcher|מדען(?:\s*\/\s*ית)?(?:ית)?\s*נתונים|ml\s*engineer|nlp\s*engineer/i,
+    title: "data scientist / ml",
   },
   {
     family: "engineering",
-    re: /software\s*engineer|full\s*stack|fullstack|backend engineer|frontend engineer|devops|sre|מפתח(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה|מהנדס(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה/i,
+    re: /software\s*engineer|full\s*stack|fullstack|backend engineer|frontend engineer|devops\s*engineer|מפתח(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה|מהנדס(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה/i,
     title: "software engineer",
   },
   {
     family: "finance",
-    re: /fp&a|financial\s*analyst|controller|חשב(?:\s*\/\s*ת)?(?:ת)?|כלכל(?:ן|נית)|תקציב|fintech analyst|accountant|רואה חשבון/i,
+    re: /fp&a|financial\s*analyst|controller|חשב(?:\s*\/\s*ת)?(?:ת)?|כלכל(?:ן|נית)|accountant|רואה חשבון/i,
     title: "finance",
   },
   {
-    family: "management",
-    re: /project\s*manager|program\s*manager|operations\s*manager|team\s*lead|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*פרויקט|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תפעול|delivery manager/i,
-    title: "project / operations",
-  },
-  {
     family: "sales",
-    re: /account\s*executive|sales\s*manager|business\s*development|\bbdr\b|\badr\b|customer\s*success|\bcsm\b|מכירות|הצלחת לקוחות/i,
-    title: "sales / cs",
+    re: /account\s*executive|sales\s*manager|\bbdr\b|\bsdr\b|quota.?based|נציג\s*מכירות/i,
+    title: "sales",
   },
   {
     family: "marketing",
-    re: /marketing manager|growth\s*manager|שיווק דיגיטלי|demand gen|content marketing|brand manager|product marketing/i,
+    re: /marketing manager|growth\s*manager|שיווק דיגיטלי|demand gen|content marketing|brand manager/i,
     title: "marketing",
   },
   {
@@ -207,38 +266,37 @@ export function extractSkills(text: string): string[] {
   const lower = normalizeHebrewRoleText(text).toLowerCase();
   const found = KNOWN_SKILLS.filter((skill) => lower.includes(skill.trim()));
   const domains: string[] = [];
-  if (/ai|llm|machine learning|בינה מלאכותית|אלגוריתם|deep learning|nlp|rag/i.test(text)) {
+  if (/ai|llm|machine learning|בינה מלאכותית|chatbot|automation|prompt/i.test(text)) {
     domains.push("ai");
   }
   if (
-    /product manager|product owner|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוצר|roadmap|product management/i.test(
+    /customer\s*operations|support\s*operations|call\s*center|מוקד|שירות\s*לקוחות|customer\s*experience|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תפעול|service\s*operations/i.test(
       text,
     )
   ) {
-    domains.push("product");
+    domains.push("service_ops");
   }
-  if (/finance|פיננס|חשב|תקציב|fp&a|אשראי|fintech|ifrs/i.test(text)) {
+  if (/finance|פיננס|חשב|תקציב|fp&a|אשראי|fintech|payments|סליקה|ifrs/i.test(text)) {
     domains.push("finance");
   }
-  // Don't tag every "מנהל" / "manager" as management — too noisy on Product CVs
   if (
-    /project manager|operations manager|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*פרויקט|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תפעול|team lead|ראש צוות/i.test(
+    /operations manager|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תפעול|team lead|ראש צוות|process improvement/i.test(
       text,
     )
   ) {
-    domains.push("management");
+    domains.push("operations");
   }
   if (/marketing|שיווק|growth manager|demand gen/i.test(text)) {
     domains.push("marketing");
   }
   if (
-    /\bsales\b|מכירות|customer success|הצלחת לקוחות|\bbdr\b|\bcsm\b/i.test(text) &&
+    /\b(?:account executive|sdr|bdr)\b|נציג\s*מכירות|quota/i.test(text) &&
     !/salesforce/i.test(text)
   ) {
     domains.push("sales");
   }
   if (
-    /software engineer|developer|מפתח(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה|fullstack|full stack|backend engineer|frontend engineer|devops/i.test(
+    /software engineer|developer|מפתח(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה|fullstack|full stack|backend engineer|frontend engineer|devops engineer/i.test(
       text,
     )
   ) {
@@ -314,45 +372,23 @@ export function extractResumeSignals(
     }
   }
 
-  // Explicit AI Product Manager phrasing (title-quality signal)
+  // Soft AI/automation skills → ai_ops (not IC data science) when service/ops present
   if (
-    /(?:ai|llm|gen(?:erative)?\s*ai|בינה)\s*.{0,24}(?:product\s*manager|מנהל(?:ת)?\s*מוצר)|(?:product\s*manager|מנהל(?:ת)?\s*מוצר)\s*.{0,24}(?:ai|llm|gen(?:erative)?\s*ai|בינה)/i.test(
+    /ai\s*implementation|ai\s*operations|business\s*automation|chatbot|prompt\s*engineering|הטמעת\s*ai|אוטומציה/i.test(
       raw,
     )
   ) {
-    families.add("product");
-    titles.unshift("AI product manager");
+    families.add("ai_ops");
+    families.add("automation");
   }
 
-  // Domain tags → families (avoid loose tags flooding the wrong role family)
-  if (skills.includes("product") || skills.includes("product management")) {
-    families.add("product");
+  if (skills.includes("finance") || skills.includes("fp&a") || /fintech|payments|סליקה/i.test(raw)) {
+    // industry signal only — do not force finance family as primary role
   }
-  // Strong AI/ML skills → data_ai only when CV is not clearly Product-primary
-  if (
-    skills.includes("llm") ||
-    skills.includes("machine learning") ||
-    skills.includes("deep learning") ||
-    skills.includes("pytorch") ||
-    skills.includes("tensorflow") ||
-    skills.includes("data science")
-  ) {
-    if (!families.has("product")) families.add("data_ai");
-  } else if (
-    skills.includes("ai") &&
-    !families.has("product") &&
-    !families.has("finance") &&
-    !families.has("marketing") &&
-    !families.has("sales")
-  ) {
-    families.add("data_ai");
-  }
-  if (skills.includes("finance") || skills.includes("fp&a")) {
-    families.add("finance");
-  }
+
   // Languages alone (python/react) do not make an engineering CV
   if (
-    /software\s*engineer|full\s*stack|fullstack|backend engineer|frontend engineer|devops|מפתח(?:ת)?\s*תוכנה|מהנדס(?:ת)?\s*תוכנה/i.test(
+    /software\s*engineer|full\s*stack|fullstack|backend engineer|frontend engineer|devops engineer|מפתח(?:ת)?\s*תוכנה|מהנדס(?:ת)?\s*תוכנה/i.test(
       raw,
     )
   ) {
@@ -360,9 +396,16 @@ export function extractResumeSignals(
   }
 
   const domains = skills.filter((s) =>
-    ["ai", "product", "finance", "management", "marketing", "sales", "tech"].includes(
-      s,
-    ),
+    [
+      "ai",
+      "service_ops",
+      "operations",
+      "finance",
+      "marketing",
+      "sales",
+      "tech",
+      "product",
+    ].includes(s),
   );
   const years = guessYears(raw);
   const seniority = guessSeniority(raw, years);

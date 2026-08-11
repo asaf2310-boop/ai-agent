@@ -1,4 +1,9 @@
-import type { Job } from "@/lib/types";
+/**
+ * Matching — service / operations / support / CX first.
+ * Uses CareerProfile as source of truth; product is low priority; pure IC eng rejected.
+ */
+
+import { buildCandidateProfile, type CareerProfile } from "@/lib/career-profile";
 import { strongResumeFamilies } from "@/lib/cv-search-queries";
 import {
   extractResumeSignals,
@@ -6,144 +11,116 @@ import {
   type ResumeSignals,
   type Seniority,
 } from "@/lib/resume-extract";
+import type { Job } from "@/lib/types";
 
-/** Classic Product Manager / Product Owner titles (not every "product" mention). */
 const PRODUCT_MANAGER_TITLE_RE =
-  /\b(?:ai\s+)?product\s*managers?\b|\b(?:ai\s+)?product\s*owners?\b|\bassociate\s*product\s*manager\b|\btechnical\s*product\s*manager\b|\bgroup\s*product\s*manager\b|\bgrowth\s*product\s*manager\b|\bplatform\s*product\s*manager\b|\bhead of product\b|\bvp\s*product\b|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוצר|בעל(?:י|ת)?\s*מוצר|\bpm\b/i;
+  /\b(?:ai\s+)?product\s*managers?\b|\b(?:ai\s+)?product\s*owners?\b|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוצר|בעל(?:י|ת)?\s*מוצר|\bpm\b|head of product|vp\s*product/i;
 
-/** Software developer / engineer / programmer titles — never enter the pool. */
-const DEVELOPER_TITLE_RE =
-  /\b(?:software|frontend|front.?end|backend|back.?end|full.?stack|fullstack|mobile|android|ios|devops|sre|platform|cloud|qa|automation|integration|forward\s*deployed)\s*(?:engineer|developer|programmer)s?\b|\b(?:ai|ml|machine\s*learning|llm|data|research|computer\s*vision|cv|nlp|gen(?:erative)?\s*ai)\s*(?:engineer|developer)s?\b|\b(?:engineer|developer|programmer)s?\s*(?:software|frontend|backend|full.?stack|fullstack)\b|\b(?:react|angular|vue|node\.?js|java|golang|\.net|php|ruby)\s*(?:developer|engineer)s?\b|\bsalesforce\s*developer\b|מפתח(?:\s*\/\s*ת)?(?:ת)?(?:\s|$)|מפתח(?:\s*\/\s*ת)?(?:ת)?\s+(?:תוכנה|full.?stack|frontend|backend|fullstack|mobile|אינטגרציה|אוטומציה|AI)|מהנדס(?:\s*\/\s*ת)?(?:ת)?\s*(?:תוכנה|AI|נתונים)|דרוש\s*\/?ה\s*devops|\bprogrammer\b|\bsoftware\s*development\b|\bdevops\s*engineer\b/i;
+/** Pure IC engineering / ML / DS titles — hard exclude. */
+const PURE_IC_ENG_RE =
+  /\b(?:machine\s*learning|ml|ai)\s*(?:engineer|researcher)s?\b|\bdata\s*scientists?\b|\b(?:backend|frontend|front.?end|full.?stack|fullstack|software|devops|algorithm)\s*(?:engineer|developer)s?\b|\b(?:engineer|developer)s?\s*(?:software|backend|frontend|full.?stack)\b|מפתח(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה|מדען(?:\s*\/\s*ת)?(?:ית)?\s*נתונים|מהנדס(?:\s*\/\s*ת)?(?:ת)?\s*(?:תוכנה|AI|ML)/i;
 
-/** Project / program / delivery manager titles — never enter the pool. */
-const PROJECT_MANAGER_TITLE_RE =
-  /\b(?:ai\s+)?project\s*managers?\b|\bprogram\s*managers?\b|\bdelivery\s*managers?\b|\bimplementation\s*managers?\b|פרויקט(?:ים)?.*מנהל(?:\s*\/\s*ת)?(?:ת)?|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*פרויקט(?:ים)?|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תכניות|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*עבודה/i;
+const JUNIOR_TITLE_RE =
+  /\b(?:intern|internship|student|junior|entry[-\s]?level)\b|סטודנט|מתמחה|ג['׳']וניור/i;
 
-const AI_DOMAIN_RE =
-  /\b(?:ai|a\.i\.|llm|llms|gen(?:erative)?\s*ai|machine\s*learning|\bml\b|nlp|deep\s*learning|בינה\s*מלאכותית|למידת\s*מכונה)\b/i;
+const SENIOR_SIGNAL_RE =
+  /\b(?:senior|lead|head|director|manager|מנהל|בכיר|סניור)\b/i;
 
 const HEBREW_CHAR_RE = /[\u0590-\u05FF]/g;
 
 const STOPWORDS = new Set([
-  "the",
-  "and",
-  "for",
-  "with",
-  "you",
-  "your",
-  "our",
-  "are",
-  "this",
-  "that",
-  "from",
-  "will",
-  "have",
-  "has",
-  "was",
-  "were",
-  "been",
-  "job",
-  "role",
-  "team",
-  "work",
-  "working",
-  "experience",
-  "years",
-  "year",
-  "israel",
-  "ישראל",
-  "remote",
-  "hybrid",
-  "full",
-  "time",
-  "חלק",
-  "משרה",
-  "דרוש",
-  "דרושה",
-  "looking",
-  "company",
-  "about",
-  "ability",
-  "strong",
-  "good",
-  "plus",
-  "etc",
-  "including",
-  "using",
-  "based",
-  "well",
-  "also",
-  "all",
-  "any",
-  "can",
-  "may",
-  "not",
-  "but",
-  "into",
-  "over",
-  "such",
-  "than",
-  "then",
-  "them",
-  "they",
-  "what",
-  "when",
-  "who",
-  "how",
-  "via",
-  "per",
-  "new",
+  "the","and","for","with","you","your","our","are","this","that","from","will",
+  "have","has","was","were","been","job","role","team","work","working","experience",
+  "years","year","israel","ישראל","remote","hybrid","full","time","חלק","משרה",
+  "דרוש","דרושה","looking","company","about","ability","strong","good","plus",
 ]);
 
 const FAMILY_PATTERNS: Array<{ family: RoleFamily; re: RegExp }> = [
   {
+    family: "call_center",
+    re: /call\s*center|contact\s*center|מוקד(?:\s*שירות)?|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוקד/i,
+  },
+  {
+    family: "support",
+    re: /(?:customer\s*)?support\s*(?:operations\s*)?manager|head of support|customer\s*service\s*manager|technical\s*support|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תמיכה|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*שירות(?:\s*לקוחות)?/i,
+  },
+  {
+    family: "cx",
+    re: /customer\s*experience|\bcx\s*manager\b|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*חווית?\s*לקוח/i,
+  },
+  {
+    family: "service_ops",
+    re: /customer\s*operations|service\s*operations|service\s*delivery|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מערך\s*שירות|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*שירות\s*ותפעול/i,
+  },
+  {
+    family: "ops_mgmt",
+    re: /(?:digital\s*)?operations\s*manager|operational\s*excellence|process\s*improvement|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תפעול|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*אופרציה|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*פעילות/i,
+  },
+  {
+    family: "ai_ops",
+    re: /ai\s*operations|ai\s*implementation|digital\s*transformation|ai\s*solutions|innovation\s*manager|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*(?:הטמעת\s*ai|פרויקטי\s*ai|חדשנות|טרנספורמציה)/i,
+  },
+  {
+    family: "automation",
+    re: /automation\s*manager|business\s*automation|workflow\s*automation|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*אוטומציה/i,
+  },
+  {
+    family: "implementation",
+    re: /implementation\s*manager|customer\s*implementation|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*הטמעה/i,
+  },
+  {
+    family: "business_ops",
+    re: /business\s*operations|customer\s*success\s*operations|customer\s*success\s*manager/i,
+  },
+  {
     family: "product",
-    re: /product\s*manager|product\s*owner|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוצר|בעלי?\s*מוצר|\bpm\b|head of product|product\s*analyst|product\s*operations|אנליסט(?:\s*\/\s*ית)?(?:ית)?\s*מוצר|אנליסט(?:\s*\/\s*ית)?(?:ית)?\s*עסקי|business\s*analyst/i,
+    re: /product\s*manager|product\s*owner|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*מוצר|\bpm\b|product\s*analyst|roadmap|prd/i,
   },
   {
     family: "data_ai",
-    re: /machine\s*learning|ml\s*engineer|data\s*scientist|llm|gen(?:erative)?\s*ai|בינה מלאכותית|ai engineer|prompt engineer|data\s*analyst|data\s*engineer|nlp|אנליסט(?:\s*\/\s*ית)?(?:ית)?\s*נתונים|אנליסט(?:\s*\/\s*ית)?(?:ית)?\s*דאטה|אנליסט(?:\s*\/\s*ית)?(?:ית)?\s*בינה/i,
+    re: /machine\s*learning\s*engineer|data\s*scientist|ai\s*researcher|pytorch|model\s*training/i,
   },
   {
     family: "engineering",
-    re: /software\s*engineer|full\s*stack|fullstack|backend|frontend|devops|sre|מפתח(?:\s*\/\s*ת)?(?:ת)?|מהנדס(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה|\bdeveloper\b|\bprogrammer\b/i,
-  },
-  {
-    family: "finance",
-    re: /fp&a|financial\s*analyst|controller|חשב(?:\s*\/\s*ת)?(?:ת)?|כלכל(?:ן|נית)|fintech|accountant|רואה חשבון|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*חשבונות|אנליסט(?:\s*\/\s*ית)?(?:ית)?\s*פיננס/i,
-  },
-  {
-    family: "management",
-    re: /project\s*manager|program\s*manager|operations\s*manager|team\s*lead|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*פרויקט|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*תפעול|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*עבודה|delivery manager/i,
+    re: /software\s*engineer|full\s*stack|fullstack|backend|frontend|devops\s*engineer|מפתח(?:\s*\/\s*ת)?(?:ת)?|מהנדס(?:\s*\/\s*ת)?(?:ת)?\s*תוכנה|\bdeveloper\b/i,
   },
   {
     family: "sales",
-    re: /account\s*executive|sales|business\s*development|\bbdr\b|\badr\b|customer\s*success|\bcsm\b|מכירות|הצלחת לקוחות/i,
+    re: /account\s*executive|\bsdr\b|\bbdr\b|quota|נציג\s*מכירות|sales\s*development/i,
+  },
+  {
+    family: "finance",
+    re: /fp&a|financial\s*analyst|controller|חשב(?:\s*\/\s*ת)?(?:ת)?/i,
   },
   {
     family: "marketing",
-    re: /marketing|growth\s*manager|שיווק|demand gen|content marketing/i,
+    re: /marketing\s*manager|growth\s*manager|שיווק/i,
   },
   {
     family: "design",
-    re: /product\s*designer|ux|ui\/ux|graphic designer|מעצב(?:ת)?/i,
+    re: /product\s*designer|ux\s*designer|ui\/ux/i,
   },
   {
     family: "hr",
-    re: /recruiter|talent acquisition|hr business|משאבי אנוש|גיוס/i,
+    re: /recruiter|talent\s*acquisition|משאבי\s*אנוש/i,
   },
 ];
 
-const FAMILY_LABEL: Record<RoleFamily, string> = {
-  engineering: "פיתוח",
+const FAMILY_LABEL: Partial<Record<RoleFamily, string>> = {
+  service_ops: "תפעול שירות",
+  support: "תמיכה / שירות",
+  cx: "חווית לקוח",
+  call_center: "מוקד",
+  ops_mgmt: "תפעול",
+  ai_ops: "AI Operations",
+  automation: "אוטומציה",
+  implementation: "הטמעה",
+  business_ops: "Business Ops",
   product: "מוצר",
-  data_ai: "AI / דאטה",
+  engineering: "פיתוח",
+  data_ai: "Data/ML",
+  sales: "מכירות",
   finance: "פיננסים",
-  management: "ניהול",
-  sales: "מכירות / CS",
-  marketing: "שיווק",
-  design: "עיצוב",
-  hr: "HR",
   other: "כללי",
 };
 
@@ -155,6 +132,19 @@ const SENIORITY_RANK: Record<Seniority, number> = {
   exec: 5,
 };
 
+/** Service/ops cluster adjacency. */
+const ADJACENT: Partial<Record<RoleFamily, RoleFamily[]>> = {
+  service_ops: ["support", "cx", "call_center", "ops_mgmt", "business_ops"],
+  support: ["service_ops", "cx", "call_center", "ops_mgmt"],
+  cx: ["service_ops", "support", "call_center"],
+  call_center: ["support", "service_ops", "cx"],
+  ops_mgmt: ["service_ops", "business_ops", "support", "automation"],
+  ai_ops: ["automation", "implementation", "business_ops"],
+  automation: ["ai_ops", "implementation", "ops_mgmt"],
+  implementation: ["ai_ops", "automation", "business_ops"],
+  business_ops: ["ops_mgmt", "service_ops", "implementation", "support"],
+};
+
 export function tokenize(text: string): Set<string> {
   const tokens = text.toLowerCase().match(/[a-zA-Z+#.\u0590-\u05FF]{2,}/g) ?? [];
   return new Set(
@@ -162,109 +152,76 @@ export function tokenize(text: string): Set<string> {
   );
 }
 
-/** Job title looks like Product Manager / Product Owner / מנהל מוצר. */
 export function isProductManagerTitle(title: string | null | undefined): boolean {
   if (!title) return false;
   return PRODUCT_MANAGER_TITLE_RE.test(title);
 }
 
-/** Job title is a software developer / engineer / מפתח role. */
 export function isDeveloperTitle(title: string | null | undefined): boolean {
   if (!title) return false;
-  // Don't treat "AI Product Manager" / non-coding roles as developers
-  if (isProductManagerTitle(title) || isProjectManagerTitle(title)) return false;
+  if (isProductManagerTitle(title)) return false;
+  // Managerial support/ops titles are not developers even if "technical" appears
   if (
-    /product\s*(?:manager|owner|analyst)|מנהל(?:ת)?\s*מוצר|אנליסט(?:ית)?\s*מוצר|data\s*scientist|data\s*analyst|אנליסט(?:ית)?\s*נתונים/i.test(
+    /manager|head of|director|מנהל|operations|support|service|מוקד|תפעול/i.test(
       title,
     )
   ) {
     return false;
   }
-  return DEVELOPER_TITLE_RE.test(title);
+  return PURE_IC_ENG_RE.test(title);
 }
 
-/** Job title is Project / Program / Delivery Manager / מנהל פרויקט. */
+/** Kept for callers; project/implementation managers are NOT hard-excluded anymore. */
 export function isProjectManagerTitle(title: string | null | undefined): boolean {
   if (!title) return false;
-  // Product Manager ≠ Project Manager
   if (PRODUCT_MANAGER_TITLE_RE.test(title) && !/project\s*manager|מנהל(?:ת)?\s*פרויקט/i.test(title)) {
     return false;
   }
-  return PROJECT_MANAGER_TITLE_RE.test(title);
+  return /\b(?:project|program|delivery)\s*managers?\b|מנהל(?:\s*\/\s*ת)?(?:ת)?\s*פרויקט/i.test(
+    title,
+  );
 }
 
-/** Job is clearly AI / ML / LLM related (title or description). */
 export function isAiRelatedJob(job: {
   title?: string | null;
   description?: string | null;
 }): boolean {
-  const blob = `${job.title || ""} ${job.description || ""}`;
-  // Ignore negated mentions ("no AI", "ללא AI") so classic PM isn't kept by accident
-  const cleaned = blob
-    .replace(/\b(?:no|without|not)\s+ai\b/gi, " ")
-    .replace(/ללא\s*ai/gi, " ")
-    .replace(/בלי\s*ai/gi, " ");
-  return AI_DOMAIN_RE.test(cleaned);
+  return /\b(?:ai|a\.i\.|llm|gen(?:erative)?\s*ai|machine\s*learning|בינה\s*מלאכותית)\b/i.test(
+    `${job.title || ""} ${job.description || ""}`,
+  );
 }
 
 /**
- * Hard filters for the pool / matching:
- * - No software developer / engineer / מפתח roles
- * - No project / program / delivery managers
- * - No generic Product Manager (AI Product Manager is allowed)
+ * Hard exclude: pure IC eng/ML/DS, or junior/intern titles (unless senior signals dominate).
+ * Does NOT exclude for Python/SQL/API mentions in an ops/managerial JD.
+ * Does NOT hard-exclude Product Manager (scored low instead).
  */
-export function shouldExcludeJob(job: {
-  title?: string | null;
-  description?: string | null;
-}): boolean {
-  const title = job.title || "";
-  if (isDeveloperTitle(title)) return true;
-  if (isProjectManagerTitle(title)) return true;
-  if (isProductManagerTitle(title) && !isAiRelatedJob(job)) return true;
-  return false;
-}
-
-/**
- * True when the job's title role-family clearly doesn't fit the CV profile.
- * Used to keep the pool aligned with the uploaded resume.
- */
-export function isFamilyMismatchForResume(
+export function shouldExcludeJob(
   job: { title?: string | null; description?: string | null },
-  signals: ResumeSignals,
+  _profile?: CareerProfile | null,
 ): boolean {
-  const resumeFamilies = strongResumeFamilies(signals);
-  if (!resumeFamilies.length) return false;
-  // Prefer title so JD noise ("work with engineers") doesn't mis-tag the role
-  const titleFamilies = detectJobFamilies(job.title || "");
-  const jobFamilies =
-    titleFamilies.length > 0
-      ? titleFamilies
-      : detectJobFamilies(
-          `${job.title || ""} ${job.description || ""}`.slice(0, 800),
-        );
-  if (!jobFamilies.length) return false;
-  return familiesCompatible(resumeFamilies, jobFamilies).length === 0;
-}
-
-/** Share of letters in text that are Hebrew (0–1). */
-export function hebrewTextRatio(text: string | null | undefined): number {
-  if (!text) return 0;
-  const letters = text.match(/[A-Za-z\u0590-\u05FF]/g);
-  if (!letters?.length) return 0;
-  const hebrew = text.match(HEBREW_CHAR_RE)?.length || 0;
-  return hebrew / letters.length;
-}
-
-/** True when job requirements / description are meaningfully in Hebrew. */
-export function hasHebrewRequirements(job: {
-  title?: string | null;
-  description?: string | null;
-}): boolean {
-  const desc = job.description || "";
   const title = job.title || "";
-  // Prefer description; fall back to Hebrew title
-  if (desc.trim().length >= 40) return hebrewTextRatio(desc) >= 0.25;
-  return hebrewTextRatio(`${title} ${desc}`) >= 0.35;
+  const desc = job.description || "";
+  const blob = `${title} ${desc}`;
+
+  if (isDeveloperTitle(title) || PURE_IC_ENG_RE.test(title)) {
+    // Allow if clearly managerial ops with tech as secondary
+    if (
+      /manager|head of|director|מנהל/i.test(title) &&
+      /operations|support|service|implementation|customer|תפעול|שירות|תמיכה/i.test(
+        blob,
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (JUNIOR_TITLE_RE.test(title) && !SENIOR_SIGNAL_RE.test(blob)) {
+    return true;
+  }
+
+  return false;
 }
 
 export function detectJobFamilies(haystack: string): RoleFamily[] {
@@ -275,34 +232,45 @@ export function detectJobFamilies(haystack: string): RoleFamily[] {
   return [...found];
 }
 
-function detectJobSeniority(haystack: string): Seniority | null {
-  if (/chief|\bceo\b|\bcto\b|\bcfo\b|\bvp\b|vice president|סמנכ/i.test(haystack)) {
-    return "exec";
-  }
-  if (/head of|director|מנהל(?:ת)? אגף/i.test(haystack)) return "lead";
-  if (/principal|staff engineer|team lead|group lead|ראש צוות/i.test(haystack)) {
-    return "lead";
-  }
-  if (/senior|סניור|בכיר/i.test(haystack)) return "senior";
-  if (/junior|entry.?level|מתחיל|intern|סטודנט/i.test(haystack)) return "junior";
-  if (/mid.?level|בינונ/i.test(haystack)) return "mid";
-  return null;
+export function isFamilyMismatchForResume(
+  job: { title?: string | null; description?: string | null },
+  signals: ResumeSignals,
+  profile?: CareerProfile | null,
+): boolean {
+  const career = profile || buildCandidateProfile(null, signals);
+  const resumeFamilies = [
+    ...career.roleFamilies.primary,
+    ...career.roleFamilies.secondary,
+  ];
+  const titleFamilies = detectJobFamilies(job.title || "");
+  const jobFamilies =
+    titleFamilies.length > 0
+      ? titleFamilies
+      : detectJobFamilies(
+          `${job.title || ""} ${job.description || ""}`.slice(0, 800),
+        );
+  if (!jobFamilies.length) return false;
+  // Product-only jobs are not a hard mismatch — they score low
+  if (jobFamilies.every((f) => f === "product")) return false;
+  return familiesCompatible(resumeFamilies, jobFamilies).length === 0;
 }
 
-function jobYearsRequired(haystack: string): number | null {
-  const m =
-    haystack.match(/(\d{1,2})\+?\s*(?:years?|שנ(?:ות|ה)|yrs?)/i) ||
-    haystack.match(/(?:ניסיון|experience)[^\d]{0,24}(\d{1,2})/i);
-  if (!m) return null;
-  const n = Number(m[1]);
-  return n > 0 && n < 40 ? n : null;
+export function hebrewTextRatio(text: string | null | undefined): number {
+  if (!text) return 0;
+  const letters = text.match(/[A-Za-z\u0590-\u05FF]/g);
+  if (!letters?.length) return 0;
+  return (text.match(HEBREW_CHAR_RE)?.length || 0) / letters.length;
 }
 
-/** Families that often overlap in practice (product analyst ↔ data, etc.). */
-const ADJACENT_FAMILIES: Partial<Record<RoleFamily, RoleFamily[]>> = {
-  product: ["data_ai"],
-  data_ai: ["product"],
-};
+export function hasHebrewRequirements(job: {
+  title?: string | null;
+  description?: string | null;
+}): boolean {
+  const desc = job.description || "";
+  const title = job.title || "";
+  if (desc.trim().length >= 40) return hebrewTextRatio(desc) >= 0.25;
+  return hebrewTextRatio(`${title} ${desc}`) >= 0.35;
+}
 
 function familiesCompatible(
   resumeFamilies: RoleFamily[],
@@ -310,10 +278,9 @@ function familiesCompatible(
 ): RoleFamily[] {
   const shared = jobFamilies.filter((f) => resumeFamilies.includes(f));
   if (shared.length) return shared;
-  // Adjacent families count as soft overlap (not a hard mismatch)
   const adjacent: RoleFamily[] = [];
   for (const rf of resumeFamilies) {
-    for (const adj of ADJACENT_FAMILIES[rf] || []) {
+    for (const adj of ADJACENT[rf] || []) {
       if (jobFamilies.includes(adj)) adjacent.push(adj);
     }
   }
@@ -323,59 +290,134 @@ function familiesCompatible(
 function familyOverlapScore(
   resumeFamilies: RoleFamily[],
   jobFamilies: RoleFamily[],
-): { score: number; shared: RoleFamily[] } {
+): { score: number; shared: RoleFamily[]; primaryHit: boolean } {
   if (!jobFamilies.length) {
-    // Unknown job family — allow title/skill signal to lift above the pool floor
-    return { score: resumeFamilies.length ? 0.22 : 0.2, shared: [] };
-  }
-  if (!resumeFamilies.length) {
-    return { score: 0.18, shared: [] };
+    return { score: 0.2, shared: [], primaryHit: false };
   }
   const exact = jobFamilies.filter((f) => resumeFamilies.includes(f));
+  const primary = resumeFamilies.slice(0, 5);
+  const primaryHit = exact.some((f) => primary.includes(f));
   if (exact.length) {
     const ratio = exact.length / Math.max(jobFamilies.length, 1);
-    return { score: Math.min(1, 0.5 + ratio * 0.5), shared: exact };
+    return {
+      score: Math.min(1, (primaryHit ? 0.62 : 0.48) + ratio * 0.4),
+      shared: exact,
+      primaryHit,
+    };
   }
   const adjacent = familiesCompatible(resumeFamilies, jobFamilies);
   if (adjacent.length) {
-    return { score: 0.55, shared: adjacent };
+    return { score: 0.55, shared: adjacent, primaryHit: false };
   }
-  // Hard mismatch between clear role families (e.g. finance CV vs pure eng job)
-  return { score: 0.04, shared: [] };
+  if (jobFamilies.includes("product")) {
+    return { score: 0.15, shared: [], primaryHit: false };
+  }
+  return { score: 0.04, shared: [], primaryHit: false };
 }
 
-function seniorityScore(
-  resume: Seniority | null,
-  job: Seniority | null,
-): number {
+function detectJobSeniority(haystack: string): Seniority | null {
+  if (/chief|\bceo\b|\bcto\b|\bvp\b|vice president|סמנכ/i.test(haystack)) {
+    return "exec";
+  }
+  if (/head of|director|מנהל(?:ת)? אגף/i.test(haystack)) return "lead";
+  if (/team lead|group lead|ראש צוות/i.test(haystack)) return "lead";
+  if (/senior|סניור|בכיר/i.test(haystack)) return "senior";
+  if (/junior|entry.?level|מתחיל|intern|סטודנט/i.test(haystack)) return "junior";
+  if (/manager|מנהל/i.test(haystack)) return "senior";
+  return null;
+}
+
+function seniorityScore(resume: Seniority | null, job: Seniority | null): number {
   if (!resume || !job) return 0.55;
   const diff = Math.abs(SENIORITY_RANK[resume] - SENIORITY_RANK[job]);
   if (diff === 0) return 1;
-  if (diff === 1) return 0.75;
-  if (diff === 2) return 0.4;
-  return 0.15;
+  if (diff === 1) return 0.8;
+  if (diff === 2) return 0.45;
+  return 0.2;
 }
 
-function experienceScore(
-  resumeYears: number | null,
-  required: number | null,
+function industryBonus(
+  profile: CareerProfile,
+  job: Pick<Job, "title" | "description" | "company">,
 ): number {
-  if (required == null || resumeYears == null) return 0.5;
-  if (resumeYears >= required) return 1;
-  if (resumeYears >= required - 1) return 0.7;
-  if (resumeYears >= required - 2) return 0.4;
-  return 0.15;
+  const hay = `${job.title || ""} ${job.company || ""} ${job.description || ""}`.toLowerCase();
+  for (const ind of profile.industries.high) {
+    if (hay.includes(ind.toLowerCase())) return 0.1;
+  }
+  // domain employers / payments
+  for (const d of profile.domainExperience) {
+    if (d.length >= 3 && hay.includes(d.toLowerCase())) return 0.1;
+  }
+  for (const ind of profile.industries.medium) {
+    if (hay.includes(ind.toLowerCase())) return 0.05;
+  }
+  return 0;
 }
 
-/** Meaningful skills only — drop ultra-short tags that create false positives. */
-function concreteSkills(skills: string[]): string[] {
-  return skills.filter((s) => {
-    const t = s.toLowerCase().trim();
-    if (!t || t.length < 2) return false;
-    // Domain tags alone are handled separately
-    if (["ai", "tech"].includes(t)) return false;
-    return true;
-  });
+function titleTierBoost(
+  profile: CareerProfile,
+  title: string,
+): { boost: number; label: string | null } {
+  const lower = title.toLowerCase();
+  for (const role of profile.targetRoles) {
+    const rt = role.title.toLowerCase();
+    if (lower.includes(rt) || rt.split(/\s+/).every((t) => t.length < 3 || lower.includes(t))) {
+      if (role.tier === 1) return { boost: 0.16, label: role.title };
+      if (role.tier === 2) return { boost: 0.1, label: role.title };
+      if (role.tier === 3) return { boost: 0.05, label: role.title };
+      if (role.tier === 4) return { boost: -0.05, label: role.title };
+    }
+  }
+  // Fuzzy HE/EN service titles
+  if (
+    /customer\s*operations|support\s*operations|customer\s*experience|head of support|call\s*center|service\s*operations|מנהל\s*מוקד|מנהל\s*שירות|מנהל\s*תפעול|מנהל\s*תמיכה|מנהל\s*חווית/i.test(
+      title,
+    )
+  ) {
+    return { boost: 0.14, label: "service/ops title" };
+  }
+  return { boost: 0, label: null };
+}
+
+function transferableBoost(
+  profile: CareerProfile,
+  title: string,
+): number {
+  const lower = title.toLowerCase();
+  let boost = 0;
+  for (const rule of profile.transferableRules) {
+    if (!rule.toTitlePatterns.length) continue;
+    if (rule.toTitlePatterns.some((p) => lower.includes(p.toLowerCase()))) {
+      boost = Math.max(boost, rule.boost);
+    }
+  }
+  return boost;
+}
+
+function salesPenalty(profile: CareerProfile, title: string, desc: string): number {
+  const hay = `${title} ${desc}`.toLowerCase();
+  // Don't penalize Customer Success Ops
+  if (/customer\s*success\s*operations|support|service\s*operations/i.test(hay)) {
+    return 0;
+  }
+  for (const p of profile.excludedRoles.salesPenaltyPatterns) {
+    if (hay.includes(p.toLowerCase().trim())) return -0.25;
+  }
+  if (/\b(?:sdr|bdr|account executive)\b/i.test(title)) return -0.3;
+  return 0;
+}
+
+function isOpsOrientedProduct(job: {
+  title?: string | null;
+  description?: string | null;
+}): boolean {
+  const blob = `${job.title || ""} ${job.description || ""}`;
+  return (
+    isProductManagerTitle(job.title) &&
+    /operations|implementation|customer|process|support|service|הטמעה|תפעול|שירות/i.test(
+      blob,
+    )
+  );
 }
 
 export function scoreMatch(
@@ -383,9 +425,14 @@ export function scoreMatch(
   skills: string[],
   job: Pick<Job, "title" | "description" | "company" | "location">,
   signals?: ResumeSignals,
+  profile?: CareerProfile | null,
 ): { score: number; reasons: string[]; reject?: boolean } {
-  const profile =
-    signals || extractResumeSignals(resumeText, skills);
+  const extracted = signals || extractResumeSignals(resumeText, skills);
+  const career = profile || buildCandidateProfile(
+    { extracted_text: resumeText, skills, filename: "" },
+    extracted,
+  );
+
   const haystack = [job.title, job.description, job.company, job.location]
     .filter(Boolean)
     .join(" ")
@@ -393,197 +440,132 @@ export function scoreMatch(
   const titleLower = (job.title || "").toLowerCase();
   const reasons: string[] = [];
 
-  // Title families first — description often mentions engineers/PMs as collaborators
+  if (shouldExcludeJob(job, career)) {
+    return { score: 0, reasons: ["נפסל — תפקיד טכני/זוטר טהור"], reject: true };
+  }
+
   const titleFamilies = detectJobFamilies(titleLower);
   const jobFamilies =
     titleFamilies.length > 0
       ? titleFamilies
       : detectJobFamilies(`${titleLower} ${haystack}`.slice(0, 900));
 
-  const resumeFamilies = strongResumeFamilies(profile);
-  const { score: roleScore, shared } = familyOverlapScore(
+  const resumeFamilies = [
+    ...career.roleFamilies.primary,
+    ...career.roleFamilies.secondary,
+  ];
+  // Prefer profile families; merge strong resume detections that are in-cluster
+  for (const f of strongResumeFamilies(extracted)) {
+    if (!resumeFamilies.includes(f)) resumeFamilies.push(f);
+  }
+
+  const { score: roleScore, shared, primaryHit } = familyOverlapScore(
     resumeFamilies,
     jobFamilies,
   );
   if (shared.length) {
     reasons.push(
-      `תפקיד: ${shared.map((f) => FAMILY_LABEL[f]).join(", ")}`,
+      `תפקיד: ${shared.map((f) => FAMILY_LABEL[f] || f).join(", ")}`,
     );
-  } else if (resumeFamilies.length && jobFamilies.length) {
-    reasons.push("תפקיד שונה מהפרופיל בקו״ח");
+  } else if (jobFamilies.includes("product")) {
+    reasons.push("מוצר — עדיפות נמוכה לפרופיל");
   }
 
-  // Boost when job title echoes titles inferred from the CV
-  const resumeTitleBlob = profile.titles.join(" ").toLowerCase();
-  let cvTitleBoost = 0;
-  if (resumeTitleBlob) {
-    const titleOverlap = [...tokenize(job.title || "")].filter((t) =>
-      resumeTitleBlob.includes(t),
-    );
-    if (titleOverlap.length >= 2) {
-      cvTitleBoost = 0.14;
-      reasons.push(`כותרת דומה לקו״ח: ${titleOverlap.slice(0, 3).join(", ")}`);
-    } else if (titleOverlap.length === 1) {
-      cvTitleBoost = 0.06;
-    }
-  }
-
-  const skillList = concreteSkills(profile.skills);
+  const skillList = career.skills.filter((s) => s.length >= 2);
   const skillHits = skillList.filter((s) => haystack.includes(s.toLowerCase()));
-  // Title skill hits count double in scoring
-  const titleSkillHits = skillHits.filter((s) =>
-    titleLower.includes(s.toLowerCase()),
-  );
   if (skillHits.length) {
     reasons.push(`כישורים: ${skillHits.slice(0, 6).join(", ")}`);
   }
 
-  const domainHits = profile.domains.filter((d) => {
-    if (d === "ai") {
-      // Require real AI wording in the job, not a random "ai" substring in a URL
-      return /\b(ai|llm|machine learning|בינה מלאכותית|generative)\b/i.test(
-        `${job.title || ""} ${job.description || ""}`,
-      );
-    }
-    if (d === "tech") {
-      return /software|developer|engineer|מפתח|fullstack|devops/i.test(haystack);
-    }
-    return haystack.includes(d);
-  });
-  if (domainHits.length) {
-    reasons.push(`תחום: ${domainHits.slice(0, 4).join(", ")}`);
+  const expHits = [
+    ...career.primaryExperience,
+    ...career.secondaryExperience,
+  ].filter((e) => haystack.includes(e.toLowerCase()));
+  if (expHits.length) {
+    reasons.push(`ניסיון: ${expHits.slice(0, 4).join(", ")}`);
   }
 
   const resumeTokens = tokenize(
-    `${resumeText} ${profile.skills.join(" ")} ${profile.titles.join(" ")}`,
+    `${resumeText} ${career.skills.join(" ")} ${career.primaryExperience.join(" ")}`,
   );
   const jobTokens = tokenize(haystack);
   const overlap = [...resumeTokens].filter((t) => jobTokens.has(t));
-  if (overlap.length) {
-    reasons.push(`מילות מפתח: ${overlap.slice(0, 5).join(", ")}`);
-  }
-
   const titleTokens = tokenize(job.title || "");
   const titleHits = [...titleTokens].filter((t) => resumeTokens.has(t));
-  if (titleHits.length) {
-    reasons.push(`כותרת: ${titleHits.slice(0, 4).join(", ")}`);
-  }
 
   const jobSeniority = detectJobSeniority(`${titleLower} ${haystack}`);
-  const senScore = seniorityScore(profile.seniority, jobSeniority);
-  if (profile.seniority && jobSeniority && senScore >= 0.75) {
-    reasons.push(`ותק: ${profile.seniority} ≈ ${jobSeniority}`);
-  } else if (profile.seniority && jobSeniority && senScore <= 0.4) {
-    reasons.push(`פער ותק: קו״ח ${profile.seniority} / משרה ${jobSeniority}`);
-  }
+  const targetSen = career.targetSeniority[0] || extracted.seniority || "senior";
+  const senScore = seniorityScore(targetSen, jobSeniority);
 
-  const requiredYears = jobYearsRequired(haystack);
-  const expScore = experienceScore(profile.yearsExperience, requiredYears);
-  if (
-    profile.yearsExperience != null &&
-    requiredYears != null &&
-    expScore >= 0.7
-  ) {
-    reasons.push(`ניסיון: ${profile.yearsExperience}+ שנים`);
-  }
-
-  const skillScore = Math.min(
-    1,
-    (skillHits.length + titleSkillHits.length) / 4,
-  );
-  const domainScore = Math.min(1, domainHits.length / 2);
+  const skillScore = Math.min(1, skillHits.length / 4);
+  const expScore = Math.min(1, expHits.length / 3);
   const overlapScore = Math.min(1, overlap.length / 10);
   const titleScore = Math.min(1, titleHits.length / 3);
 
-  // Role fit dominates — wrong-family jobs stay low even if "ai" tag matches
   let score = Number(
     (
-      0.52 * roleScore +
-      0.18 * skillScore +
-      0.08 * domainScore +
-      0.05 * overlapScore +
-      0.1 * titleScore +
-      0.04 * senScore +
-      0.03 * expScore +
-      cvTitleBoost
+      0.5 * roleScore +
+      0.16 * skillScore +
+      0.12 * expScore +
+      0.08 * titleScore +
+      0.06 * overlapScore +
+      0.08 * senScore
     ).toFixed(4),
   );
 
-  // Soft floors with title evidence (Hebrew titles often share 1–2 tokens)
-  if (
-    shared.length &&
-    titleHits.length >= 1 &&
-    skillHits.length >= 1 &&
-    score < 0.32
-  ) {
-    score = 0.32;
-  }
-  if (
-    shared.length &&
-    titleHits.length >= 2 &&
-    skillHits.length >= 1 &&
-    score < 0.38
-  ) {
-    score = 0.38;
-  }
-  if (
-    shared.length >= 1 &&
-    titleSkillHits.length >= 1 &&
-    skillHits.length >= 2 &&
-    titleHits.length >= 1 &&
-    score < 0.52
-  ) {
-    score = Math.max(score, 0.52);
+  const tier = titleTierBoost(career, job.title || "");
+  if (tier.boost) {
+    score = Math.min(1, Number((score + tier.boost).toFixed(4)));
+    if (tier.label) reasons.push(`כותרת יעד: ${tier.label}`);
   }
 
-  // Cap mismatched-family jobs so they don't dominate the pool
-  if (resumeFamilies.length && jobFamilies.length && !shared.length) {
-    score = Math.min(score, 0.2);
+  const xfer = transferableBoost(career, job.title || "");
+  if (xfer) {
+    score = Math.min(1, Number((score + xfer).toFixed(4)));
+    reasons.push("ניסיון transferable");
   }
 
-  // Unknown job family + weak title overlap → keep modest
-  if (!jobFamilies.length && titleHits.length < 1) {
-    score = Math.min(score, 0.3);
+  const ind = industryBonus(career, job);
+  if (ind) {
+    score = Math.min(1, Number((score + ind).toFixed(4)));
+    reasons.push("תעשייה מועדפת");
   }
 
-  // Tiny lexical-only matches shouldn't surface as "good"
-  if (!shared.length && skillHits.length === 0 && titleHits.length < 2) {
-    score = Math.min(score, 0.18);
-  }
+  score = Math.max(0, Number((score + salesPenalty(career, job.title || "", job.description || "")).toFixed(4)));
 
-  // Prefer Hebrew JDs only when the role already fits
-  if (hasHebrewRequirements(job) && shared.length) {
+  // Pure product strategy → keep low/medium
+  if (isProductManagerTitle(job.title) && !isOpsOrientedProduct(job)) {
+    score = Math.min(score, 0.38);
+    reasons.push("Product טהור — לא בעדיפות");
+  } else if (isOpsOrientedProduct(job)) {
     score = Math.min(1, Number((score + 0.06).toFixed(4)));
-    reasons.push("דרישות בעברית");
-  } else if (!hasHebrewRequirements(job) && shared.length) {
-    score = Math.max(0, Number((score - 0.02).toFixed(4)));
+    reasons.push("Product מוטה operations/implementation");
   }
 
-  // AI-leaning Product CV: boost AI Product titles, demote classic PM without AI
+  // Soft floors for strong primary fits
+  if (primaryHit && (skillHits.length >= 1 || titleHits.length >= 1) && score < 0.55) {
+    score = 0.55;
+  }
   if (
-    resumeFamilies.includes("product") &&
-    resumeIsAiProductProfile(profile) &&
-    isProductManagerTitle(job.title)
+    primaryHit &&
+    skillHits.length >= 2 &&
+    /manager|head|מנהל|מוקד/i.test(job.title || "") &&
+    score < 0.72
   ) {
-    if (isAiRelatedJob(job)) {
-      score = Math.min(1, Number((score + 0.08).toFixed(4)));
-      reasons.push("מוצר AI");
-    } else {
-      score = Math.min(score, 0.3);
-      reasons.push("מוצר כללי — פחות רלוונטי לקו״ח AI");
-    }
+    score = Math.max(score, 0.72);
+  }
+
+  if (resumeFamilies.length && jobFamilies.length && !shared.length && !jobFamilies.includes("product")) {
+    score = Math.min(score, 0.22);
+  }
+
+  if (hasHebrewRequirements(job) && shared.length) {
+    score = Math.min(1, Number((score + 0.04).toFixed(4)));
   }
 
   if (!reasons.length) {
-    reasons.push(score >= 0.4 ? "התאמה חלקית לפרופיל" : "התאמה חלשה לקו״ח");
+    reasons.push(score >= 0.5 ? "התאמה לפרופיל שירות/תפעול" : "התאמה חלקית");
   }
 
-  return { score, reasons: reasons.slice(0, 6) };
-}
-
-function resumeIsAiProductProfile(profile: ResumeSignals): boolean {
-  const blob = [...profile.titles, ...profile.skills, ...profile.domains].join(
-    " ",
-  );
-  return /ai|llm|בינה|gen(?:erative)?\s*ai|machine learning/i.test(blob);
+  return { score: Math.min(1, score), reasons: reasons.slice(0, 6) };
 }
