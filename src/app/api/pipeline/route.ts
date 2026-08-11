@@ -102,8 +102,18 @@ export async function POST(request: Request) {
       (resume.skills || []).join(" ") ||
       resume.filename;
     const signals = extractResumeSignals(resumeText, resume.skills || []);
-    const boardQueries = buildIlBoardSearchQueries(signals);
-    const linkedInQueries = buildLinkedInSearchQueries(signals);
+    const { buildCandidateProfile, upsertCandidateProfile } = await import(
+      "@/lib/career-profile"
+    );
+    const careerProfile = buildCandidateProfile(resume, signals);
+    void upsertCandidateProfile(supabase, user.id, resume.id, careerProfile);
+
+    const boardQueries = buildIlBoardSearchQueries(signals, 16, careerProfile);
+    const linkedInQueries = buildLinkedInSearchQueries(
+      signals,
+      6,
+      careerProfile,
+    );
 
     // ATS + boards — time-boxed so Vercel doesn't kill the whole scan
     await withTimeout(syncCompanyCareerJobs(supabase), 45_000, 0);

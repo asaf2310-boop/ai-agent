@@ -206,49 +206,17 @@ def score_match(resume_text: str, skills: list[str], job: dict[str, Any]) -> tup
 
 
 def refresh_matches(client: Client, min_score: float, max_age_days: int) -> list[dict[str, Any]]:
-    cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
-    resumes = client.table("resumes").select("*").execute().data or []
-    jobs = (
-        client.table("jobs")
-        .select("*")
-        .gte("scraped_at", cutoff.isoformat())
-        .execute()
-        .data
-        or []
-    )
+    """Matching ownership is Next.js only (matching.ts + career profile).
 
-    written: list[dict[str, Any]] = []
-    for resume in resumes:
-        resume_text = resume.get("extracted_text") or " ".join(resume.get("skills") or [])
-        skills = resume.get("skills") or []
-        rows = []
-        for job in jobs:
-            if _should_exclude_job(job):
-                continue
-            score, reasons = score_match(resume_text, skills, job)
-            if score < min_score:
-                continue
-            rows.append(
-                {
-                    "resume_id": resume["id"],
-                    "job_id": job["id"],
-                    "score": score,
-                    "reasons": reasons,
-                    **({"user_id": resume["user_id"]} if resume.get("user_id") else {}),
-                }
-            )
-        if not rows:
-            continue
-        result = (
-            client.table("job_matches")
-            .upsert(rows, on_conflict="resume_id,job_id")
-            .select("*, jobs(*)")
-            .execute()
-        )
-        for row in result.data or []:
-            row["_resume"] = resume
-            written.append(row)
-    return written
+    Python collects / upserts jobs; scoring & job_matches writes happen in
+    /api/pipeline and /api/cron/auto-apply so we never diverge thresholds.
+    """
+    _ = (client, min_score, max_age_days)
+    print(
+        "refresh_matches skipped: Next.js matching.ts is the single source of truth "
+        "(run /api/cron/auto-apply or in-app scan to score)."
+    )
+    return []
 
 
 def prune_old_jobs(client: Client, max_age_days: int) -> int:
@@ -656,7 +624,7 @@ def process_applications(client: Client, matches: list[dict[str, Any]]) -> int:
 
 def run() -> None:
     schema = os.getenv("SUPABASE_SCHEMA", "job_agent")
-    min_score = float(os.getenv("MIN_MATCH_SCORE", "0.42"))
+    # Matching is owned by Next.js — do not use a separate Python threshold.
     max_age_days = int(os.getenv("MAX_JOB_AGE_DAYS", "7"))
 
     from linkedin_jobs import prune_old_linkedin_jobs
@@ -667,16 +635,18 @@ def run() -> None:
     upserted = upsert_jobs(client, jobs)
     pruned = prune_old_jobs(client, max_age_days)
     pruned_li = prune_old_linkedin_jobs(client, max_age_days)
-    matches = refresh_matches(client, min_score, max_age_days)
-    applied = process_applications(client, matches)
+    # Collect-only: scoring/apply via Next cron (GitHub workflow auto-apply job)
+    matches = refresh_matches(client, 0.0, max_age_days)
+    applied = 0
 
     social_count = sum(1 for j in jobs if j.is_social)
     linkedin_count = sum(1 for j in jobs if j.source == "linkedin")
     print(
-        "refresh ok: "
+        "refresh ok (collect-only): "
         f"upserted={len(upserted)} linkedin={linkedin_count} social={social_count} "
         f"pruned={pruned} pruned_linkedin={pruned_li} "
-        f"matches_written={len(matches)} applications_sent={applied}"
+        f"matches_written={len(matches)} applications_sent={applied} "
+        "(matching+apply deferred to Next /api/cron/auto-apply)"
     )
 
 
