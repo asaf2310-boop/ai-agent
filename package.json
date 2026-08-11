@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test:matching": "npx tsx src/lib/matching.career.test.ts",
-    "test:rerank": "npx tsx src/lib/recruiter-rank.test.ts"
+    "test:rerank": "npx tsx src/lib/recruiter-rank.test.ts",
+    "test:freelance": "npx tsx src/lib/freelance-score.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

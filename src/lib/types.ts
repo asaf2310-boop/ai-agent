@@ -24,6 +24,9 @@ export type Job = {
   post_kind?: "job" | "freelance" | "social" | string;
   channel?: string | null;
   is_social?: boolean;
+  budget?: string | null;
+  contact_url?: string | null;
+  is_remote?: boolean;
 };
 
 export type JobMatch = {

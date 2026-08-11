@@ -10,6 +10,7 @@ import { ApplicationReport } from "@/components/ApplicationReport";
 import { AutofillKit } from "@/components/AutofillKit";
 import { InstallPrompt } from "@/components/InstallPrompt";
 import { MatchList } from "@/components/MatchList";
+import { FreelanceList, type FreelanceMatch } from "@/components/FreelanceList";
 import { ResumeUpload } from "@/components/ResumeUpload";
 import type { Application, JobMatch, Resume } from "@/lib/types";
 import { safeJobOpenUrl } from "@/lib/linkedin-url";
@@ -63,11 +64,16 @@ export function HomeClient({ email }: { email?: string | null }) {
   const [tab, setTab] = useState<AppTab>("home");
   const [resume, setResume] = useState<Resume | null>(null);
   const [matches, setMatches] = useState<JobMatch[]>([]);
+  const [freelanceMatches, setFreelanceMatches] = useState<FreelanceMatch[]>(
+    [],
+  );
   const [applications, setApplications] = useState<Application[]>([]);
   const [summary, setSummary] = useState<Summary | undefined>();
   const [dailyQuota, setDailyQuota] = useState<DailyQuota | null>(null);
   const [loadingResume, setLoadingResume] = useState(true);
   const [loadingMatches, setLoadingMatches] = useState(true);
+  const [loadingFreelance, setLoadingFreelance] = useState(false);
+  const [freelanceSyncBusy, setFreelanceSyncBusy] = useState(false);
   const [loadingApps, setLoadingApps] = useState(true);
   const [pipelineBusy, setPipelineBusy] = useState(false);
   const [dismissBusyId, setDismissBusyId] = useState<string | null>(null);
@@ -132,6 +138,34 @@ export function HomeClient({ email }: { email?: string | null }) {
         return 0;
       } finally {
         if (!opts?.quiet) setLoadingMatches(false);
+      }
+    },
+    [dismissedJobIds],
+  );
+
+  const loadFreelance = useCallback(
+    async (resumeId?: string, opts?: { quiet?: boolean }) => {
+      if (!opts?.quiet) setLoadingFreelance(true);
+      try {
+        const qs = resumeId ? `?resumeId=${encodeURIComponent(resumeId)}` : "";
+        const res = await fetch(`/api/freelance${qs}`);
+        const json = await res.json().catch(() => ({}));
+        if (res.ok) {
+          const incoming = (json.matches ?? []) as FreelanceMatch[];
+          setFreelanceMatches(
+            incoming.filter(
+              (m) =>
+                !dismissedJobIds.has(m.job_id) &&
+                !dismissedJobIds.has(m.jobs?.id || ""),
+            ),
+          );
+          return incoming.length;
+        }
+        return 0;
+      } catch {
+        return 0;
+      } finally {
+        if (!opts?.quiet) setLoadingFreelance(false);
       }
     },
     [dismissedJobIds],
@@ -205,6 +239,49 @@ export function HomeClient({ email }: { email?: string | null }) {
     void loadSavedResume();
   }, [loadSavedResume]);
 
+  useEffect(() => {
+    if (tab !== "freelance") return;
+    void loadFreelance(resume?.id);
+  }, [tab, resume?.id, loadFreelance]);
+
+  const syncFreelance = useCallback(async () => {
+    setFreelanceSyncBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/freelance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resumeId: resume?.id, action: "sync" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "סריקת פרילנס נכשלה");
+      await loadFreelance(resume?.id);
+      setMessage(
+        `פרילנס: נאספו ${json.collected ?? 0} · הוצגו ${json.matchesCount ?? 0} · AI ${json.aiCalls ?? 0}/${json.aiCallsPerScanCap ?? 15}`,
+      );
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "סריקת פרילנס נכשלה");
+    } finally {
+      setFreelanceSyncBusy(false);
+    }
+  }, [resume?.id, loadFreelance]);
+
+  const markFreelanceRelevant = useCallback(
+    async (jobId: string, matchId: string) => {
+      try {
+        await fetch("/api/freelance", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "relevant", jobId, matchId }),
+        });
+        setMessage("סומן כרלוונטי ✓");
+      } catch {
+        setMessage("סימון נכשל");
+      }
+    },
+    [],
+  );
+
   const clearJobFromPool = useCallback(
     async (
       jobId: string,
@@ -228,6 +305,9 @@ export function HomeClient({ email }: { email?: string | null }) {
           return next;
         });
         setMatches((prev) =>
+          prev.filter((m) => m.job_id !== jobId && m.jobs?.id !== jobId),
+        );
+        setFreelanceMatches((prev) =>
           prev.filter((m) => m.job_id !== jobId && m.jobs?.id !== jobId),
         );
       }
@@ -751,6 +831,24 @@ export function HomeClient({ email }: { email?: string | null }) {
           </section>
         )}
 
+        {tab === "freelance" && (
+          <section className="animate-rise">
+            <FreelanceList
+              matches={freelanceMatches}
+              loading={loadingFreelance}
+              syncBusy={freelanceSyncBusy}
+              onSync={() => void syncFreelance()}
+              onRelevant={(jobId, matchId) =>
+                void markFreelanceRelevant(jobId, matchId)
+              }
+              onNotRelevant={(jobId, matchId) => {
+                void clearJobFromPool(jobId, matchId, "dismiss");
+              }}
+              dismissBusyId={dismissBusyId}
+            />
+          </section>
+        )}
+
         {tab === "history" && (
           <section className="animate-rise space-y-4">
             <div>
@@ -824,6 +922,7 @@ export function HomeClient({ email }: { email?: string | null }) {
         active={tab}
         onChange={setTab}
         poolCount={poolShownCount}
+        freelanceCount={freelanceMatches.length}
         pendingCount={pendingCount}
       />
     </div>
